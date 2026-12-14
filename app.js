@@ -1,19 +1,21 @@
 (() => {
   'use strict';
   const { questions: sourceQuestions, operations } = window.WORD_DATA;
-  const questions = [...sourceQuestions,...window.CONTEST_BASICS].map(question => {
+  const contest = [...sourceQuestions,...window.CONTEST_BASICS].map(question => {
     const correction = window.WORD_ANSWER_CORRECTIONS[question.id];
     return correction ? { ...question, originalAnswer: question.answer, ...correction } : question;
   });
-  const topics = window.WORD_TOPICS;
+  let topics = {...window.WORD_TOPICS};
   topics['计算机基础']=[null,'先看题目在问哪一部分。处理器负责执行指令，内存临时放正在用的数据，硬盘长期保存文件。字长看一次处理多少位，主频看每秒多少个时钟周期。','网络题先分清对象。网址指向网页，邮箱用 @ 分隔用户名和域名，IPv4 地址写成四段数字，每段从 0 到 255。'];
-  const ids = new Map(questions.map(q => [q.id, q]));
+  const contestTopics=topics;
+  const examTopics={...window.WORD_TOPICS,...Object.fromEntries(Object.entries(LEVEL2.topics).map(([k,t])=>[k,[null,...t]]))};
+  let level=false, questions=contest;
   const years = [...new Set(questions.map(q => q.year))].reverse();
   const main = document.getElementById('main');
   const dialog = document.getElementById('dialog');
   const status = document.getElementById('status');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const STORAGE = 'word-contest-practice-v1';
+  let STORAGE;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
   })[ch]);
@@ -26,14 +28,31 @@
   const progress = (value, label) => `<div class="progress" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(value * 100)}" style="--progress:${value}"><span></span></div>`;
   const headings = (title, text, extra = '') => `<div class="heading"><div><h1>${title}</h1><p>${text}</p></div>${extra}</div>`;
   const optionsFor = values => values.map(value => [value, value]);
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(STORAGE) || '{}') || {}; } catch {}
-  const state = {
-    year: '2025', subject:'word', positions:{}, kind: 'all', order: 'original', topic: 'all', mode: 'practice',
-    caseId: '2025-invite', opMode: 'steps', position: '', currentStep: {},
-    attempts: {}, wrong: {}, stars: {}, seen: {}, mastered: {}, checklists: {}, timers: {},
-    notebook: '', ...saved
-  };
+  let state;
+  function changeBank(exam){
+    level=exam;
+    STORAGE=level?'level2-practice-v1':'word-contest-practice-v1';
+    questions=level?LEVEL2.questions:contest;
+    topics=level?examTopics:contestTopics;
+    let saved={};
+    try{saved=JSON.parse(localStorage.getItem(STORAGE)||'{}')||{}}catch{}
+    state={
+      year:level?'all':'2025', subject:'word', positions:{}, kind:'all',order:'original',topic:'all',mode:'practice',
+      caseId:'2025-invite',opMode:'steps',position:'',currentStep:{},attempts:{},wrong:{},stars:{},seen:{},
+      mastered:{},checklists:{},timers:{},notebook:'',...saved
+    };
+    shuffleOrder=state.shuffle||[];
+    displayTopic=state.displayTopic||'编辑与快捷键';
+    queue=[];
+  }
+  const destination=page=>level?({quiz:'level2-quiz',operations:'level2',knowledge:'level2-knowledge'})[page]:page;
+  function updateStats(){
+    const n=Object.keys(state.seen).length, missed=Object.keys(state.wrong).length;
+    document.querySelector('#stat-title').textContent=level?'二级专项进度':'计挑真题进度';
+    document.querySelector('#stat-numbers').textContent='已答 '+n+' / '+questions.length+' 题';
+    document.querySelector('.stats .progress').style.setProperty('--progress',n/questions.length);
+    document.querySelector('#misses').textContent=missed||'';
+  }
   let route, queue = [], current = 0;
   let selection = [];
   let result = null;
@@ -52,10 +71,12 @@
     progressTimer = setTimeout(() => { status.textContent = ''; }, 1550);
   }
   function save() {
+    updateStats();
     try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
     catch { say('浏览器空间不可用，学习记录未能保存'); }
   }
   function topicFor(question) {
+    if(question.topic)return question.topic;
     if(question.subject==='basic') return '计算机基础';
     const exact = ['页面布局', '页眉页脚', '表格', '引用', '图文对象', '编辑与快捷键', '文字排版', '文件与视图'];
     return exact.find(key => topics[key][0].test(question.stem)) || '文件与视图';
@@ -97,6 +118,7 @@
           [shuffleOrder[i],shuffleOrder[j]]=[shuffleOrder[j],shuffleOrder[i]];
         }
       }
+      state.shuffle=shuffleOrder;
       candidates=shuffleOrder.map(id=>known.get(id));
     }
     queue = candidates;
@@ -104,20 +126,41 @@
     state.position = queue[current]?.id || '';
   }
 
+  function navState(){
+    const reviewing=route==='quiz' && state.order==='wrong';
+    document.querySelectorAll('nav a').forEach(a=>{
+      a.hash=destination(a.dataset.page);
+      if(!reviewing&&a.dataset.page===route)a.setAttribute('aria-current','page');
+      else a.removeAttribute('aria-current');
+    });
+    const review=document.querySelector('nav button');
+    if(reviewing)review.setAttribute('aria-current','page');else review.removeAttribute('aria-current');
+    document.querySelector('nav').style.setProperty('--tab',reviewing?3:['quiz','operations','knowledge'].indexOf(route));
+  }
   function opening() {
-    route = location.hash === '#operations' ? 'operations' : location.hash === '#knowledge' ? 'knowledge' : 'quiz';
+    window.papers.acceptLink();
+    const hash=location.hash.slice(1);
+    const exam=hash.startsWith('level2');
+    const previous=level;
+    if(previous!==exam)clearTimeout(advanceTimer);
+    if(!state||level!==exam)changeBank(exam);
+    route=hash==='operations'||hash==='level2'?'operations':hash.endsWith('knowledge')?'knowledge':'quiz';
+    document.body.classList.toggle('level2',level);
+    document.getElementById('level-link').setAttribute('aria-current',level?'page':'false');
+    document.getElementById('contest-link').setAttribute('aria-current',level?'false':'page');
+    document.title=(level?'计算机二级':'计挑真题')+' · Word 练习册';
+    updateStats();
     clearTimeout(advanceTimer);
     selection = [];
     result = null;
     tutorialOpen = false;
     recallChoice = null;
-    document.querySelectorAll('nav a').forEach(a=> {
-      if (a.hash === '#' + route) a.setAttribute('aria-current','page');
-      else a.removeAttribute('aria-current');
-    });
+    navState();
+    document.body.classList.remove('reading');
     if (dialog.open) dialog.close();
-    if (route === 'quiz') refreshQueue();
+    if (route === 'quiz'){refreshQueue();save()}
     render();
+    animate(main,[{transform:previous===level?'translateY(9px)':('translateX('+(level?36:-36)+'px)'),opacity:.4},{transform:'none',opacity:1}],250);
     window.scrollTo(0,0);
   }
   const animate = (target, frames, duration = 175) => {
@@ -133,24 +176,31 @@
   }
   function quizShell() {
     return `<h1 class="sr-only">客观题练习</h1>
+      <div class="scope">
+        ${select('subject','练习范围',[['word','Word'],['basic',level?'二级公共基础':'计算机基础'],['all','混合练习']],state.subject,'subject-switch')}
+        ${level?'':select('year','年份',[['all','全部年份'],...years.map(y=>[y,y+' 年'])],state.year)}
+        ${select('order','练习顺序',[['original','顺序练习'],['random','随机练习'],['wrong','错题练习'],['stars','我的收藏']],state.order)}
+      </div>
       <section class="paper practice-page" aria-label="练习题">
         <div class="quiz-header">
           <div class="quiz-top">
             ${segment('mode','memory','practice',state.mode,['背题','刷题'])}
-            ${select('subject','计挑练习范围',[['word','Word'],['basic','计算机基础'],['all','混合练习']],state.subject,'select subject-switch')}
-            ${button('map','<span id="counter"></span><span aria-hidden="true">▦</span>','button secondary sheet-progress','aria-label="打开答题卡"')}
+            <span class="spacer"></span>
+            ${button('map','<span id="counter"></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>','button secondary sheet-progress','aria-label="打开答题卡"')}
           </div>
           ${progress(0,'题目位置')}
         </div>
         <div class="stage" id="stage"></div>
         <div class="foot">
           ${button('prev','‹ 上一题')}
+          ${button('favorite','☆ 收藏','link-button quick-star')}
           ${button('next','下一题 ›','button')}
         </div>
       </section>`;
   }
   function renderQuizQuestion(direction = 0, reveal = false) {
     const question = queue[current];
+    navState();
     const stage = document.getElementById('stage');
     const counter = document.getElementById('counter');
     const bar = main.querySelector('.progress');
@@ -160,13 +210,21 @@
     counter.textContent = queue.length ? `${current+1} / ${queue.length}` : '0 题';
     bar.style.setProperty('--progress',ratio);
     bar.setAttribute('aria-valuenow',Math.round(ratio*100));
-    next.disabled = !question || current === queue.length - 1;
+    next.disabled = !question;
+    next.textContent=current===queue.length-1 && question?'本组小结':'下一题 ›';
+    const star=main.querySelector('.quick-star');
+    star.hidden=!question;
+    star.textContent=question&&state.stars[dedupKey(question)]?'★ 已收藏':'☆ 收藏';
+    star.setAttribute('aria-pressed',String(!!(question&&state.stars[dedupKey(question)])));
     prev.disabled = !question || current === 0;
     counter.parentElement.disabled = !question;
     if (!question) {
-      stage.innerHTML = `<div class="empty"><h2>当前范围没有题目</h2><p>可以换一个年份、题型或练习顺序。</p>${button('reset-filter','查看全部题目','button')}</div>`;
+      stage.innerHTML = state.order==='wrong'?`<div class="empty"><h2>当前范围没有错题</h2>${button('exit-review','返回练习','button')}</div>`:
+        `<div class="empty"><h2>${state.order==='stars'?'这个范围还没有收藏':'当前范围没有题目'}</h2>${button('reset-filter','查看全部题目','button')}</div>`;
       return;
     }
+    const source=level? (question.paper?'Word · 第 '+question.paper+' 套考点':'公共基础 · '+topicFor(question))+' · 自编'
+      : (question.subject?'计算机基础':'Word')+' · '+question.year+' 年 · 原卷第 '+question.number+' 题';
     const memory = state.mode === 'memory';
     const attempt = memory ? null : result;
     const grading = memory || attempt !== null;
@@ -184,26 +242,31 @@
         `choice ${grade}`,`data-value="${id}" aria-pressed="${checked}" ${grading?'disabled':''}`);
     }).join('');
     stage.innerHTML = `<article class="question" data-id="${question.id}">
-      <div class="question-meta"><span class="badge">${question.kind}</span><span>${question.subject?'计算机基础':'Word'} · ${question.year} 年 · 原卷第 ${question.number} 题</span></div>
+      <div class="question-meta"><span class="badge">${question.kind}</span><span>${source}</span></div>
       <h2>${esc(question.stem)}</h2>
-      ${grading?`<div class="feedback ${attempt?.correct?'correct':attempt?'wrong':''}" aria-live="polite">
-        <strong class="score">${attempt?(attempt.correct?'✓ 答对了':'× 答错了 · 正确答案 '+correctLabels):'参考答案 '+correctLabels}</strong>
-        ${expanded?`<p>${esc(expanded)}</p>`:question.kind!=='判断'?`<p>${esc(question.answer.map(id=>question.options[id]).join('、'))}</p>`:''}
-        ${button('topic',topic+' ›','link-button feedback-topic',`data-value="${topic}"`)}
-      </div>`:''}
       <div class="options" role="group" aria-label="答案选项">${choices}</div>
+      ${grading?`<div class="feedback ${attempt?.correct?'correct':attempt?'wrong':''}" aria-live="polite">
+        <div class="feedback-head">${button('topic',topic+' ›','link-button feedback-topic',`data-value="${topic}"`)}
+        <strong class="score">${attempt?(attempt.correct?'✓ 答对了':'× 答错了 · 正确答案 '+correctLabels):'参考答案 '+correctLabels}</strong></div>
+        ${expanded?`<p>${esc(expanded)}</p>`:question.kind!=='判断'?`<p>${esc(question.answer.map(id=>question.options[id]).join('、'))}</p>`:''}
+        ${question.paper?button('return-paper','回到第 '+question.paper+' 套','link-button feedback-topic',`data-index="${question.paper}"`):''}
+      </div>`:''}
       ${!grading && question.kind==='不定项'?`<div class="submit-wrap"><span>可选一项或多项</span>${button('submit','确认答案','button',selection.length?'':'disabled')}</div>`:''}
     </article>`;
     if (direction) animate(stage.querySelector('.question'), [
-      { transform:`translateX(${direction * 24}px)`, opacity:.55 },{ transform:'translateX(0)',opacity:1 }
+      { transform:`translateX(${direction * 64}px)`, opacity:.55 },{ transform:'translateX(0)',opacity:1 }
     ]);
-    if (reveal) revealFeedback(stage.querySelector('.feedback'));
+    if (reveal){
+      revealFeedback(stage.querySelector('.feedback'));
+      stage.querySelectorAll('.result-icon').forEach(el=>animate(el,[{transform:'scale(.35)'},{transform:'scale(1.4)'},{transform:'scale(1)'}],320));
+      if(result&&!result.correct)animate(stage.querySelector('.choice.wrong'),[0,-5,4,-3,2,0].map(n=>({transform:'translateX('+n+'px)'})),260);
+    }
   }
   function revealFeedback(feedback) {
     if (!feedback) return;
     animate(feedback,[{transform:'translateY(-5px)',opacity:.35},{transform:'translateY(0)',opacity:1}],145);
     const {top,bottom}=feedback.getBoundingClientRect();
-    if (top<0 || bottom>window.innerHeight-48) feedback.scrollIntoView({block:'nearest',behavior:motion.matches?'instant':'smooth'});
+    if (!result?.correct && (top<0 || bottom>window.innerHeight-90)) feedback.scrollIntoView({block:'nearest',behavior:motion.matches?'instant':'smooth'});
   }
   function move(index) {
     if (index < 0 || index >= queue.length || index === current) return;
@@ -215,7 +278,7 @@
     result=null;
     save();
     renderQuizQuestion(direction);
-    if (matchMedia('(max-width:640px)').matches && window.scrollY > 30) window.scrollTo(0,0);
+    if(window.scrollY>30)window.scrollTo(0,0);
   }
   function grade() {
     const question=queue[current];
@@ -231,10 +294,13 @@
     result={correct};
     save();
     renderQuizQuestion(0,true);
-    if (correct && current+1<queue.length) {
+    if(correct && !state.stay && current+1<queue.length && state.mode==='practice'){
+      animate(main.querySelector('[data-action=next]'),[{boxShadow:'0 0 0 0 var(--blue-soft)'},{boxShadow:'0 0 0 7px var(--blue-soft)'},{boxShadow:'0 0 0 0 transparent'}],700);
+    }
+    if (correct && !state.stay && current+1<queue.length) {
       advanceTimer=setTimeout(()=>{
         if (route==='quiz' && state.mode==='practice' && queue[current]?.id===question.id && !dialog.open) move(current+1);
-      },620);
+      },780);
     }
   }
 
@@ -329,21 +395,26 @@
       </details>`;
   }
   function knowledgeView() {
-    const examples=operations.filter(op=>op.steps.some(step=>step[5]===displayTopic));
+    const examples=level?[]:operations.filter(op=>op.steps.some(step=>step[5]===displayTopic));
     const [,basics,detail]=topics[displayTopic];
-    const amount=questions.filter(q=>topicFor(q)===displayTopic).length;
-    return `${headings('计挑知识点','Word 与计算机基础')}
+    const amount=new Set(questions.filter(q=>topicFor(q)===displayTopic).map(dedupKey)).size;
+    return `${headings(level?'二级知识点':'计挑知识点','')}
       <div class="split">
         <section class="paper knowledge-detail">
           <h2>${displayTopic}</h2><p>${basics}</p><p>${detail}</p>
-          <div class="actions">${button('topic-quiz',`练习相关客观题（${amount} 道）`,'button')}</div>
+          ${amount?`<div class="actions">${button('topic-quiz',`练习相关客观题（${amount} 道）`,'button')}</div>`:''}
           ${examples.length?`<div class="step-detail"><h3>相关操作题</h3><div class="actions">${examples.map(item=>button('open-case',`${item.year} ${esc(item.title)}`,'button secondary',`data-id="${item.id}" data-topic="${displayTopic}"`)).join('')}</div></div>`:''}
         </section>
         <aside class="side"><h2>选择知识点</h2><div class="knowledge-list">${Object.keys(topics).map(key=>button('topic',key,'step-link',`data-value="${key}" ${key===displayTopic?'aria-current="step"':''}`)).join('')}</div></aside>
       </div>`;
   }
   function render() {
-    if(route==='quiz') {
+    if(level && route==='operations'){
+      window.papers.view({state,save,openDialog,animate,redraw:render,practice:paper=>{
+        Object.assign(state,{paper,position:'ncre-'+paper,subject:'word',kind:'all',year:'all',order:'original',topic:'all',mode:'practice'});
+        save();go('quiz');
+      }});
+    }else if(route==='quiz') {
       main.innerHTML=quizShell();
       renderQuizQuestion();
     } else {
@@ -353,6 +424,7 @@
   }
   function openDialog(title, content) {
     clearTimeout(advanceTimer);
+    dialog.scrollTop=0;
     dialog.querySelector('.dialog-inner').innerHTML=`<div class="dialog-top"><h2 id="dialog-title">${title}</h2>${button('close','×','icon-button','aria-label="关闭"')}</div>${content}`;
     if (!dialog.open) dialog.showModal();
   }
@@ -360,19 +432,13 @@
     openDialog('答题卡',`<div class="dialog-scroll"><div class="answer-grid">${queue.map((q,i)=>button('jump',i+1,state.wrong[dedupKey(q)]?'no':state.seen[q.id]?'ok':'',`data-index="${i}" aria-label="跳至第 ${i+1} 题" ${i===current?'aria-current="true"':''}`)).join('')}</div></div>`);
   }
   function showSettings() {
-    const question=route==='quiz'?queue[current]:null;
-    const starred=question && !!state.stars[dedupKey(question)];
     const fields=route==='quiz'?`<div class="filters">
-      <label>年份${select('year','年份',[['all','全部年份'],...years.map(y=>[y,y+' 年'])],state.year)}</label>
-      <label>题型${select('kind','题型',[['all','全部题型'],...optionsFor(['单选','不定项','判断'])],state.kind)}</label>
-      <label>顺序${select('order','练习顺序',[['original','原卷顺序'],['random','随机'],['wrong','错题'],['stars','收藏']],state.order)}</label>
+      ${level?'':`<label>题型${select('kind','题型',[['all','全部题型'],...optionsFor(['单选','不定项','判断'])],state.kind)}</label>`}
       <label>知识点${select('topic','知识点',[['all','全部知识点'],...optionsFor(Object.keys(topics))],state.topic)}</label>
-    </div>`:'';
-    openDialog('计挑练习设置',`${fields}<div class="settings-actions">
-      ${location.protocol==='file:'?'<a class="button secondary" href="level2-word.html">计算机二级 Word ↗</a>':''}
-      ${question?button('favorite',starred?'取消收藏':'收藏本题','button secondary',`aria-pressed="${starred}"`):''}
-      ${button('notebook','学习笔记','button secondary')}
-      ${button('record','学习记录','button secondary')}
+    </div><label class="auto"><input type="checkbox" name="advance" ${state.stay?'':'checked'}>答对自动下一题</label>`:'';
+    openDialog(level?'二级练习设置':'计挑练习设置',`${fields}<div class="settings-actions">
+      ${button('notebook','学习笔记')}${button('record','学习记录')}
+      ${route==='quiz'?button('clear-range','恢复默认范围'):''}
     </div>`);
   }
   function showStepMap() {
@@ -390,15 +456,22 @@
     const check=Object.values(state.checklists).reduce((n,list)=>n+list.filter(Boolean).length,0);
     openDialog('学习记录',`<p class="stat-line"><span>已答客观题</span><strong>${practiced} / ${questions.length}</strong></p>
       <p class="stat-line"><span>待复习错题</span><strong>${wrong}</strong></p>
-      <p class="stat-line"><span>能复述的操作步骤</span><strong>${done}</strong></p>
+      ${level?'':`<p class="stat-line"><span>能复述的操作步骤</span><strong>${done}</strong></p>`}
       <p class="stat-line"><span>实操已自查步骤</span><strong>${check}</strong></p>
       <div class="actions">${button('review','复习错题','button')}${button('notebook','打开笔记')}</div>`);
   }
   function go(page) {
+    page=destination(page);
     if(location.hash==='#'+page || (!location.hash && page==='quiz')) opening();
     else location.hash=page;
   }
+  function leaveReview(){
+    Object.assign(state,state.beforeReview||{subject:'word',year:level?'all':'2025',kind:'all',order:'original',topic:'all',position:''});
+    delete state.beforeReview;
+    save();go('quiz');
+  }
   function startReview() {
+    if(state.order!=='wrong')state.beforeReview=Object.fromEntries(['subject','year','kind','topic','order','mode','position'].map(k=>[k,state[k]]));
     Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'wrong',mode:'practice',position:''});
     save();
     go('quiz');
@@ -417,6 +490,7 @@
   }
 
   document.addEventListener('click', event=>{
+    if(state.order==='wrong' && event.target.closest('nav [data-page="quiz"]')){event.preventDefault();leaveReview();return}
     const target=event.target.closest('[data-action]');
     if (!target) return;
     const {action,value,id}=target.dataset;
@@ -433,7 +507,14 @@
         renderQuizQuestion(0,value==='memory');
         break;
       case 'prev': move(current-1); break;
-      case 'next': move(current+1); break;
+      case 'next':
+        if(current<queue.length-1)move(current+1);
+        else {
+          const done=queue.filter(q=>state.seen[q.id]).length;
+          const missed=queue.filter(q=>state.wrong[dedupKey(q)]).length;
+          openDialog('本组小结',`<p>已答 ${done} / ${queue.length} 题，待复习 ${missed} 题</p><div class="actions">${button('jump','从头再练','button secondary','data-index="0"')}${missed?button('review','复习错题','button'):''}</div>`);
+        }break;
+      case 'return-paper':state.paper=index;save();go('operations');break;
       case 'choice':
         if(state.mode!=='practice'||result) return;
         if(queue[current].kind==='不定项'){
@@ -453,23 +534,28 @@
           result=null;
           refreshQueue();
           renderQuizQuestion();
-          showSettings();
+          if(dialog.open)showSettings();
         } else {
           target.setAttribute('aria-pressed',String(!!state.stars[key]));
-          target.textContent=state.stars[key]?'取消收藏':'收藏本题';
+          target.textContent=state.stars[key]?'★ 已收藏':'☆ 收藏';
+          animate(target,[{transform:'scale(.88)'},{transform:'scale(1.12)'},{transform:'scale(1)'}],250);
         }
         save();
         break;
       }
       case 'map': showMap(); break;
-      case 'jump': dialog.close(); move(index); break;
+      case 'jump': dialog.close(); if(index===current){selection=[];result=null;renderQuizQuestion()}else move(index);break;
       case 'record': showRecord(); break;
       case 'review': startReview(); break;
+      case 'exit-review':leaveReview();break;
       case 'close': dialog.close(); break;
       case 'notebook':
         openDialog('学习笔记','<textarea id="note" aria-label="学习笔记" rows="7" style="width:100%;font:inherit;padding:8px;border:1px solid #aabbe0;border-radius:8px" placeholder="记录容易混淆的 Word 操作…"></textarea>');
         document.getElementById('note').value=state.notebook;
         break;
+      case 'clear-range':
+        Object.assign(state,{subject:'word',year:level?'all':'2025',kind:'all',topic:'all',order:'original',position:''});
+        opening();save();break;
       case 'reset-filter':
         Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'original'});
         opening();
@@ -539,9 +625,9 @@
         updateClock();
         break;
       }
-      case 'topic': displayTopic=value; go('knowledge'); break;
+      case 'topic': state.displayTopic=displayTopic=value;save();go('knowledge');break;
       case 'topic-quiz':
-        Object.assign(state,{subject:displayTopic==='计算机基础'?'basic':'word',year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
+        Object.assign(state,{subject:(displayTopic==='计算机基础'||LEVEL2.topics[displayTopic])?'basic':'word',year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
         save();
         go('quiz');
         break;
@@ -549,6 +635,7 @@
   });
   document.addEventListener('change', event=>{
     const input=event.target;
+    if(input.name==='advance'){state.stay=!input.checked;save();return}
     if(input.name==='subject' && route==='quiz'){
       state.positions[state.subject]=state.position;
       state.subject=input.value;
@@ -561,9 +648,10 @@
     }
     if (['year','kind','order','topic'].includes(input.name) && route==='quiz') {
       clearTimeout(advanceTimer);
+      if(input.name==='order' && input.value==='wrong'){startReview();return}
       state[input.name]=input.value;
       if(input.name==='topic' && input.value!=='all'){
-        state.subject=input.value==='计算机基础'?'basic':'word';
+        state.subject=(input.value==='计算机基础'||LEVEL2.topics[input.value])?'basic':'word';
         main.querySelector('[name=subject]').value=state.subject;
         if(state.subject==='basic') state.kind='all';
       }
@@ -578,6 +666,7 @@
       refreshQueue(false);
       save();
       renderQuizQuestion(0);
+      if(!dialog.open){render();animate(main.querySelector('.paper'),[{opacity:.45,transform:'translateY(8px)'},{opacity:1,transform:'none'}],230);return}
       showSettings();
       dialog.querySelector(`select[name="${input.name}"]`)?.focus({preventScroll:true});
     } else if(input.name==='case' && route==='operations'){
@@ -636,6 +725,21 @@
   }
   main.addEventListener('pointerup',event=>finishSwipe(event,false));
   main.addEventListener('pointercancel',event=>finishSwipe(event,true));
+  let previousY=0;
+  window.addEventListener('scroll',()=>{
+    const y=window.scrollY;
+    if(y<50||y<previousY-4||y+innerHeight>=document.documentElement.scrollHeight-18)document.body.classList.remove('reading');
+    else if(y>previousY+4)document.body.classList.add('reading');
+    previousY=y;
+  },{passive:true});
+  document.addEventListener('keydown',event=>{
+    if(dialog.open||event.altKey||event.metaKey||event.ctrlKey||event.target.closest('select,input,textarea'))return;
+    const d=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
+    if(!d)return;
+    if(route==='quiz')move(current+d);
+    else if(route==='operations'&&level)document.getElementById(d>0?'forward-paper':'back-paper')?.click();
+    else if(route==='operations'&&state.opMode==='steps')moveStep(currentStep(activeCase())+d);
+  });
   window.addEventListener('hashchange',()=>{
     if(location.hash!=='#main')opening();
   });
