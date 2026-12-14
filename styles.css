@@ -53,6 +53,12 @@ main { max-width: 1150px; padding: 27px 26px 42px; margin: auto; outline: none; 
 .quiz-header { padding: 13px 18px 12px; border-bottom: 1px solid var(--line); }
 .quiz-top { display: flex; align-items: center; gap: 8px; }
 .spacer { flex: 1; }
+.quiz-top .subject-switch { margin-inline:auto; min-width:0; max-width:130px; color:var(--blue-dark); min-height:38px; font-weight:600; }
+@media (max-width:400px) {
+  .quiz-top .sheet-progress { padding:5px; font-size:12px; gap:3px; }
+  .quiz-top .subject-switch { padding-inline:2px; font-size:12px; }
+  .quiz-top .segment button { padding-inline:5px; }
+}
 .segment { --selected:0; display: inline-grid; grid-template-columns: repeat(2,1fr); align-items:center; position:relative; isolation:isolate; background: var(--blue-soft); padding: 3px; border-radius: 10px; flex:none; }
 .segment::before { content:""; position:absolute; inset:3px auto 3px 3px; width:calc(50% - 3px); border-radius:7px; background:white; box-shadow: 0 1px 4px #13397521; transform:translateX(calc(var(--selected) * 100%)); transition:transform var(--motion); z-index:-1; }
 .segment button { background:transparent; border:0; min-height:36px; padding: 3px 12px; border-radius: 7px; font-size:14px; }

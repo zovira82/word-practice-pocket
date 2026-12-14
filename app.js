@@ -1,11 +1,12 @@
 (() => {
   'use strict';
   const { questions: sourceQuestions, operations } = window.WORD_DATA;
-  const questions = sourceQuestions.map(question => {
+  const questions = [...sourceQuestions,...window.CONTEST_BASICS].map(question => {
     const correction = window.WORD_ANSWER_CORRECTIONS[question.id];
     return correction ? { ...question, originalAnswer: question.answer, ...correction } : question;
   });
   const topics = window.WORD_TOPICS;
+  topics['计算机基础']=[null,'先看题目在问哪一部分。处理器负责执行指令，内存临时放正在用的数据，硬盘长期保存文件。字长看一次处理多少位，主频看每秒多少个时钟周期。','网络题先分清对象。网址指向网页，邮箱用 @ 分隔用户名和域名，IPv4 地址写成四段数字，每段从 0 到 255。'];
   const ids = new Map(questions.map(q => [q.id, q]));
   const years = [...new Set(questions.map(q => q.year))].reverse();
   const main = document.getElementById('main');
@@ -28,7 +29,7 @@
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORAGE) || '{}') || {}; } catch {}
   const state = {
-    year: '2025', kind: 'all', order: 'original', topic: 'all', mode: 'practice',
+    year: '2025', subject:'word', positions:{}, kind: 'all', order: 'original', topic: 'all', mode: 'practice',
     caseId: '2025-invite', opMode: 'steps', position: '', currentStep: {},
     attempts: {}, wrong: {}, stars: {}, seen: {}, mastered: {}, checklists: {}, timers: {},
     notebook: '', ...saved
@@ -55,11 +56,12 @@
     catch { say('浏览器空间不可用，学习记录未能保存'); }
   }
   function topicFor(question) {
+    if(question.subject==='basic') return '计算机基础';
     const exact = ['页面布局', '页眉页脚', '表格', '引用', '图文对象', '编辑与快捷键', '文字排版', '文件与视图'];
     return exact.find(key => topics[key][0].test(question.stem)) || '文件与视图';
   }
   function explanationFor(question) {
-    return window.WORD_EXPLANATIONS[question.id];
+    return question.explanation || window.WORD_EXPLANATIONS[question.id];
   }
   function dedupKey(question) {
     const clean = str => str.normalize('NFKC').toLowerCase().replace(/[\s_。．，（）()]/g, '');
@@ -70,6 +72,7 @@
   }
   function refreshQueue(keepPosition = true) {
     let candidates = questions.filter(q =>
+      (state.subject==='all' || (q.subject||'word')===state.subject) &&
       (state.year === 'all' || String(q.year) === state.year) &&
       (state.kind === 'all' || state.kind === q.kind) &&
       (state.topic === 'all' || topicFor(q) === state.topic)
@@ -134,7 +137,7 @@
         <div class="quiz-header">
           <div class="quiz-top">
             ${segment('mode','memory','practice',state.mode,['背题','刷题'])}
-            <span class="spacer"></span>
+            ${select('subject','计挑练习范围',[['word','Word'],['basic','计算机基础'],['all','混合练习']],state.subject,'select subject-switch')}
             ${button('map','<span id="counter"></span><span aria-hidden="true">▦</span>','button secondary sheet-progress','aria-label="打开答题卡"')}
           </div>
           ${progress(0,'题目位置')}
@@ -181,7 +184,7 @@
         `choice ${grade}`,`data-value="${id}" aria-pressed="${checked}" ${grading?'disabled':''}`);
     }).join('');
     stage.innerHTML = `<article class="question" data-id="${question.id}">
-      <div class="question-meta"><span class="badge">${question.kind}</span><span>${question.year} 年 · 原卷第 ${question.number} 题</span></div>
+      <div class="question-meta"><span class="badge">${question.kind}</span><span>${question.subject?'计算机基础':'Word'} · ${question.year} 年 · 原卷第 ${question.number} 题</span></div>
       <h2>${esc(question.stem)}</h2>
       ${grading?`<div class="feedback ${attempt?.correct?'correct':attempt?'wrong':''}" aria-live="polite">
         <strong class="score">${attempt?(attempt.correct?'✓ 答对了':'× 答错了 · 正确答案 '+correctLabels):'参考答案 '+correctLabels}</strong>
@@ -329,7 +332,7 @@
     const examples=operations.filter(op=>op.steps.some(step=>step[5]===displayTopic));
     const [,basics,detail]=topics[displayTopic];
     const amount=questions.filter(q=>topicFor(q)===displayTopic).length;
-    return `${headings('Word 知识点','从功能入口复习，再做对应原题')}
+    return `${headings('计挑知识点','Word 与计算机基础')}
       <div class="split">
         <section class="paper knowledge-detail">
           <h2>${displayTopic}</h2><p>${basics}</p><p>${detail}</p>
@@ -365,7 +368,8 @@
       <label>顺序${select('order','练习顺序',[['original','原卷顺序'],['random','随机'],['wrong','错题'],['stars','收藏']],state.order)}</label>
       <label>知识点${select('topic','知识点',[['all','全部知识点'],...optionsFor(Object.keys(topics))],state.topic)}</label>
     </div>`:'';
-    openDialog('练习设置',`${fields}<div class="settings-actions">
+    openDialog('计挑练习设置',`${fields}<div class="settings-actions">
+      ${location.protocol==='file:'?'<a class="button secondary" href="level2-word.html">计算机二级 Word ↗</a>':''}
       ${question?button('favorite',starred?'取消收藏':'收藏本题','button secondary',`aria-pressed="${starred}"`):''}
       ${button('notebook','学习笔记','button secondary')}
       ${button('record','学习记录','button secondary')}
@@ -395,7 +399,7 @@
     else location.hash=page;
   }
   function startReview() {
-    Object.assign(state,{year:'all',kind:'all',topic:'all',order:'wrong',mode:'practice',position:''});
+    Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'wrong',mode:'practice',position:''});
     save();
     go('quiz');
   }
@@ -467,7 +471,7 @@
         document.getElementById('note').value=state.notebook;
         break;
       case 'reset-filter':
-        Object.assign(state,{year:'all',kind:'all',topic:'all',order:'original'});
+        Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'original'});
         opening();
         save();
         break;
@@ -537,7 +541,7 @@
       }
       case 'topic': displayTopic=value; go('knowledge'); break;
       case 'topic-quiz':
-        Object.assign(state,{year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
+        Object.assign(state,{subject:displayTopic==='计算机基础'?'basic':'word',year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
         save();
         go('quiz');
         break;
@@ -545,9 +549,29 @@
   });
   document.addEventListener('change', event=>{
     const input=event.target;
+    if(input.name==='subject' && route==='quiz'){
+      state.positions[state.subject]=state.position;
+      state.subject=input.value;
+      state.position=state.positions[input.value]||'';
+      state.kind=state.topic='all';
+      if(['wrong','stars'].includes(state.order)) state.order='original';
+      opening();
+      save();
+      return;
+    }
     if (['year','kind','order','topic'].includes(input.name) && route==='quiz') {
       clearTimeout(advanceTimer);
       state[input.name]=input.value;
+      if(input.name==='topic' && input.value!=='all'){
+        state.subject=input.value==='计算机基础'?'basic':'word';
+        main.querySelector('[name=subject]').value=state.subject;
+        if(state.subject==='basic') state.kind='all';
+      }
+      if(input.name==='kind' && ['判断','不定项'].includes(input.value) && state.subject==='basic'){
+        state.subject='word';
+        state.topic='all';
+        main.querySelector('[name=subject]').value=state.subject;
+      }
       shuffleOrder=[];
       selection=[];
       result=null;
