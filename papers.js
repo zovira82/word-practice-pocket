@@ -4,32 +4,46 @@
   const {cases}=window.LEVEL2;
   const from64=value=>Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
   function acceptLink(){
-    const token=/^#level2\/([\w-]{43})$/.exec(location.hash)?.[1];
-    if(token){
-      access=token;
-      history.replaceState(null,'',location.pathname+location.search+'#level2');
+    const match=/^#(level2(?:-quiz)?)\/([\w-]{43})$/.exec(location.hash);
+    if(match){
+      access=match[2];
+      history.replaceState(null,'',location.pathname+location.search+'#'+match[1]);
     }else if(!access){
       try{access=localStorage.getItem(vaultKey)||''}catch{}
     }
+    return !!match;
+  }
+  async function readBank(path){
+    const token=access;
+    const key=await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']);
+    const res=await fetch(path+'?v=1',{referrerPolicy:'no-referrer'});
+    if(!res.ok)throw new Error();
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},key,bytes.slice(12));
+    const bank=JSON.parse(new TextDecoder().decode(plain));
+    try{localStorage.setItem(vaultKey,token)}catch{}
+    return bank;
+  }
+  let ready;
+  function questions(){
+    if(!access)return null;
+    if(!ready)ready=readBank('questions.bin').then(bank=>{
+      if(bank.length!==224||bank.some(q=>!q.answer.length||!q.explanation||!q.options[q.answer[0]]))throw new Error();
+      return bank;
+    }).catch(err=>{ready=null;throw err});
+    return ready;
   }
   async function load(){
-    const token=access;
     try{
-      const key=await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']);
-      const res=await fetch('papers.bin?v=1',{referrerPolicy:'no-referrer'});
-      if(!res.ok) throw new Error();
-      const bytes=new Uint8Array(await res.arrayBuffer());
-      const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},key,bytes.slice(12));
-      const bank=JSON.parse(new TextDecoder().decode(plain));
+      const bank=await readBank('papers.bin');
       if(bank.length!==cases.length||bank.some((q,i)=>q.id!==cases[i].id))throw new Error();
       original=bank;
-      try{localStorage.setItem(vaultKey,token)}catch{}
     }catch{error='原题暂时未能打开，请检查网络，或重新使用专属链接。'}
     finally{loading=false}
   }
   const html=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   const blocks=items=>items.map(([type,text])=>type==='image'?'<img alt="原题参考图" src="'+text+'">':'<p>'+html(text)+'</p>').join('');
-  function view({state,save,openDialog,redraw,practice,animate}){
+  function view({state,save,openDialog,redraw,animate}){
     const id=state.paper||1;
     const idx=Math.max(0,cases.findIndex(q=>q.id===id));
     const study=cases[idx];
@@ -54,12 +68,11 @@
       ${loading?'<p class="waiting" role="status">加载原题中…</p>':''}
       ${error?'<p role="alert">'+error+' <button class="link-button" id="retry">重试</button></p>':''}
       ${full?'<div class="brief">'+blocks(full.intro)+'</div>':''}
-      <div class="paper-tools"><button class="button" id="challenge">练本套考点</button>
-      ${full?.note?'<button class="button secondary" id="solution">文字解析</button>':''}</div>
+      ${full?.note?'<div class="paper-tools"><button class="button secondary" id="solution">文字解析</button></div>':''}
       ${full?`<div class="task-heading"><h2>操作要求</h2><span id="checked-count">${progress(full)} / ${full.steps.length}</span></div>
         <div class="progress" style="--progress:${progress(full)/full.steps.length}"><span></span></div>
         <div class="tasks">${full.steps.map((step,i)=>`<label><input type="checkbox" value="${i}" ${state.checklists[id]?.[i]?'checked':''}><div>${blocks(step)}</div></label>`).join('')}</div>`
-        :`<p class="drill">${study.stem}</p><details class="step-detail"><summary>查看做法</summary><div class="step-body"><b>${study.rest[0]}</b><p>${study.rest[4]}</p></div></details>`}
+        :`<p class="drill">${study.stem}</p><div class="step-body"><b>${study.rest[0]}</b><p>${study.rest[4]}</p></div>`}
       </article>
       <div class="foot"><button type="button" class="button secondary" id="back-paper" ${idx===0?'disabled':''}>上一套</button>
       <button type="button" class="button" id="forward-paper">${idx===cases.length-1?'套题目录':'下一套'}</button></div></section>`;
@@ -75,7 +88,6 @@
     on('#retry',()=>{error='';redraw()});
     on('#back-paper',()=>pick(idx-1));
     on('#forward-paper',()=>idx===cases.length-1?catalog():pick(idx+1));
-    on('#challenge',()=>practice(study.id));
     on('#solution',()=>openDialog(study.title+' · 文字解析','<div class="dialog-scroll solution">'+html(full.note)+'</div>'));
     root.querySelectorAll('.tasks input').forEach(box=>box.onchange=()=>{
       (state.checklists[id]??=[])[+box.value]=box.checked;save();
@@ -85,5 +97,5 @@
     });
     animate(root.querySelector('.paper-body'),[{opacity:.4,transform:'translateY(10px)'},{opacity:1,transform:'none'}],220);
   }
-  window.papers={view,acceptLink};
+  window.papers={view,acceptLink,questions};
 })();

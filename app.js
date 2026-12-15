@@ -28,16 +28,23 @@
   const progress = (value, label) => `<div class="progress" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(value * 100)}" style="--progress:${value}"><span></span></div>`;
   const headings = (title, text, extra = '') => `<div class="heading"><div><h1>${title}</h1><p>${text}</p></div>${extra}</div>`;
   const optionsFor = values => values.map(value => [value, value]);
-  let state;
-  function changeBank(exam){
+  let state, imported, useSource=false, entry=0;
+  function changeBank(exam,source=true){
+    useSource=exam&&source&&!!imported;
     level=exam;
-    STORAGE=level?'level2-practice-v1':'word-contest-practice-v1';
-    questions=level?LEVEL2.questions:contest;
+    STORAGE=useSource?'level2-xh-v1':level?'level2-practice-v1':'word-contest-practice-v1';
+    questions=useSource?imported:level?LEVEL2.questions:contest;
     topics=level?examTopics:contestTopics;
     let saved={};
     try{saved=JSON.parse(localStorage.getItem(STORAGE)||'{}')||{}}catch{}
+    if(level){
+      try{
+        const shared=JSON.parse(localStorage.getItem('level2-shared-v1')||localStorage.getItem('level2-practice-v1')||'{}')||{};
+        for(const k of ['paper','checklists','notebook'])if(shared[k]!==undefined)saved[k]=shared[k];
+      }catch{}
+    }
     state={
-      year:level?'all':'2025', subject:'word', positions:{}, kind:'all',order:'original',topic:'all',mode:'practice',
+      year:level?'all':'2025',setNo:'all',subject:useSource?'all':'word',positions:{}, kind:'all',order:'original',topic:'all',mode:'practice',
       caseId:'2025-invite',opMode:'steps',position:'',currentStep:{},attempts:{},wrong:{},stars:{},seen:{},
       mastered:{},checklists:{},timers:{},notebook:'',...saved
     };
@@ -48,7 +55,7 @@
   const destination=page=>level?({quiz:'level2-quiz',operations:'level2',knowledge:'level2-knowledge'})[page]:page;
   function updateStats(){
     const n=Object.keys(state.seen).length, missed=Object.keys(state.wrong).length;
-    document.querySelector('#stat-title').textContent=level?'二级专项进度':'计挑真题进度';
+    document.querySelector('#stat-title').textContent=useSource?'小黑课堂进度':level?'自编题进度':'计挑真题进度';
     document.querySelector('#stat-numbers').textContent='已答 '+n+' / '+questions.length+' 题';
     document.querySelector('.stats .progress').style.setProperty('--progress',n/questions.length);
     document.querySelector('#misses').textContent=missed||'';
@@ -61,8 +68,6 @@
   let progressTimer;
   let swipe;
   let swallowClick = 0;
-  let tutorialOpen = false;
-  let recallChoice = null;
   let displayTopic = '编辑与快捷键';
 
   function say(text) {
@@ -72,7 +77,10 @@
   }
   function save() {
     updateStats();
-    try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(state));
+      if(level)localStorage.setItem('level2-shared-v1',JSON.stringify({paper:state.paper,checklists:state.checklists,notebook:state.notebook}));
+    }
     catch { say('浏览器空间不可用，学习记录未能保存'); }
   }
   function topicFor(question) {
@@ -85,6 +93,7 @@
     return question.explanation || window.WORD_EXPLANATIONS[question.id];
   }
   function dedupKey(question) {
+    if(question.origin==='xh')return question.id;
     const clean = str => str.normalize('NFKC').toLowerCase().replace(/[\s_。．，（）()]/g, '');
     return JSON.stringify([
       clean(question.stem), Object.values(question.options).map(clean).sort(),
@@ -93,6 +102,7 @@
   }
   function refreshQueue(keepPosition = true) {
     let candidates = questions.filter(q =>
+      (!useSource||state.setNo==='all'||q.paperNo===(Number(state.setNo)-1)%16+1) &&
       (state.subject==='all' || (q.subject||'word')===state.subject) &&
       (state.year === 'all' || String(q.year) === state.year) &&
       (state.kind === 'all' || state.kind === q.kind) &&
@@ -137,13 +147,29 @@
     if(reviewing)review.setAttribute('aria-current','page');else review.removeAttribute('aria-current');
     document.querySelector('nav').style.setProperty('--tab',reviewing?3:['quiz','operations','knowledge'].indexOf(route));
   }
-  function opening() {
-    window.papers.acceptLink();
+  async function opening() {
+    const loadId=++entry;
+    clearTimeout(advanceTimer);
+    const linked=window.papers.acceptLink();
     const hash=location.hash.slice(1);
     const exam=hash.startsWith('level2');
     const previous=level;
-    if(previous!==exam)clearTimeout(advanceTimer);
-    if(!state||level!==exam)changeBank(exam);
+    let loadedNow=false;
+    if(exam&&!imported){
+      const pending=window.papers.questions();
+      if(pending){
+        main.innerHTML='<p role="status" class="empty">正在打开小黑课堂题库…</p>';
+        try{imported=await pending;loadedNow=true}catch{
+          if(loadId!==entry)return;
+          if(hash!=='level2'){
+            main.innerHTML='<section class="paper empty"><p>题库加载失败，请检查网络或重新打开专属链接。</p><button class="button" data-action="retry-bank">重新加载</button></section>';
+            return;
+          }
+        }
+        if(loadId!==entry)return;
+      }
+    }
+    if(!state||level!==exam||linked||loadedNow)changeBank(exam);
     route=hash==='operations'||hash==='level2'?'operations':hash.endsWith('knowledge')?'knowledge':'quiz';
     document.body.classList.toggle('level2',level);
     document.getElementById('level-link').setAttribute('aria-current',level?'page':'false');
@@ -153,10 +179,8 @@
     clearTimeout(advanceTimer);
     selection = [];
     result = null;
-    tutorialOpen = false;
-    recallChoice = null;
+    document.body.dataset.route=route;
     navState();
-    document.body.classList.remove('reading');
     if (dialog.open) dialog.close();
     if (route === 'quiz'){refreshQueue();save()}
     render();
@@ -174,18 +198,46 @@
       ${button(action, labels[1], '', `data-value="${right}" aria-pressed="${active===right}"`)}
     </div>`;
   }
+  const root=document.documentElement;
+  const fullscreenElement=()=>document.fullscreenElement||document.webkitFullscreenElement;
+  function focusView(on){
+    root.classList.toggle('focus-view',on);
+    const control=document.querySelector('.expand');
+    control.setAttribute('aria-pressed',String(on));
+    control.setAttribute('aria-label',on?'退出全屏':'进入全屏');
+    control.querySelector('span').textContent=on?'退出':'全屏';
+  }
+  async function toggleScreen(){
+    clearTimeout(advanceTimer);
+    const on=!root.classList.contains('focus-view');
+    focusView(on);
+    const request=root.requestFullscreen||root.webkitRequestFullscreen;
+    const exit=document.exitFullscreen||document.webkitExitFullscreen;
+    if(!on){
+      if(fullscreenElement()&&exit)try{await exit.call(document)}catch{focusView(!!fullscreenElement())}
+      return;
+    }
+    try{
+      if(!request)throw Error();
+      await request.call(root);
+    }catch{
+      say('浏览器未允许系统全屏，已切换到专注模式');
+    }
+  }
+  for(const event of ['fullscreenchange','webkitfullscreenchange']){
+    document.addEventListener(event,()=>focusView(!!fullscreenElement()));
+  }
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!dialog.open&&!fullscreenElement())focusView(false);
+  });
   function quizShell() {
     return `<h1 class="sr-only">客观题练习</h1>
-      <div class="scope">
-        ${select('subject','练习范围',[['word','Word'],['basic',level?'二级公共基础':'计算机基础'],['all','混合练习']],state.subject,'subject-switch')}
-        ${level?'':select('year','年份',[['all','全部年份'],...years.map(y=>[y,y+' 年'])],state.year)}
-        ${select('order','练习顺序',[['original','顺序练习'],['random','随机练习'],['wrong','错题练习'],['stars','我的收藏']],state.order)}
-      </div>
       <section class="paper practice-page" aria-label="练习题">
         <div class="quiz-header">
           <div class="quiz-top">
             ${segment('mode','memory','practice',state.mode,['背题','刷题'])}
             <span class="spacer"></span>
+            <button type="button" class="leave-focus" data-action="fullscreen" aria-label="退出全屏">退出全屏</button>
             ${button('map','<span id="counter"></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>','button secondary sheet-progress','aria-label="打开答题卡"')}
           </div>
           ${progress(0,'题目位置')}
@@ -223,8 +275,9 @@
         `<div class="empty"><h2>${state.order==='stars'?'这个范围还没有收藏':'当前范围没有题目'}</h2>${button('reset-filter','查看全部题目','button')}</div>`;
       return;
     }
-    const source=level? (question.paper?'Word · 第 '+question.paper+' 套考点':'公共基础 · '+topicFor(question))+' · 自编'
-      : (question.subject?'计算机基础':'Word')+' · '+question.year+' 年 · 原卷第 '+question.number+' 题';
+    const source=useSource?('小黑课堂 · '+(question.subject==='word'?'Word':'公共基础')+' · 第'+(state.setNo==='all'?question.paperNo:state.setNo)+'套'+(question.adapted?' · 改编':'')):level? (question.paper?'Word · 第 '+question.paper+' 套考点':'公共基础 · '+topicFor(question))+' · 自编'
+      : (question.subject?'计算机基础':'Word')+' · '+question.year+' · 第 '+question.number+' 题';
+    const orderLabel={original:'',wrong:'错题',stars:'收藏',random:'随机'}[state.order];
     const memory = state.mode === 'memory';
     const attempt = memory ? null : result;
     const grading = memory || attempt !== null;
@@ -241,18 +294,20 @@
       return button('choice',`<span class="letter">${id}</span><span>${esc(label)}</span>${indicator}`,
         `choice ${grade}`,`data-value="${id}" aria-pressed="${checked}" ${grading?'disabled':''}`);
     }).join('');
-    stage.innerHTML = `<article class="question" data-id="${question.id}">
-      <div class="question-meta"><span class="badge">${question.kind}</span><span>${source}</span></div>
+    stage.innerHTML = `<article class="question${memory?' memorizing':''}" data-id="${question.id}">
+      <div class="question-meta"><span class="badge">${question.kind}</span><button type="button" class="source" data-action="settings">${source}${orderLabel?' · '+orderLabel:''}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button></div>
       <h2>${esc(question.stem)}</h2>
       <div class="options" role="group" aria-label="答案选项">${choices}</div>
       ${grading?`<div class="feedback ${attempt?.correct?'correct':attempt?'wrong':''}" aria-live="polite">
         <div class="feedback-head">${button('topic',topic+' ›','link-button feedback-topic',`data-value="${topic}"`)}
         <strong class="score">${attempt?(attempt.correct?'✓ 答对了':'× 答错了 · 正确答案 '+correctLabels):'参考答案 '+correctLabels}</strong></div>
         ${expanded?`<p>${esc(expanded)}</p>`:question.kind!=='判断'?`<p>${esc(question.answer.map(id=>question.options[id]).join('、'))}</p>`:''}
+        ${question.detail?`<details class="more-note"><summary>展开原解析</summary><p>${esc(question.detail)}</p></details>`:''}
         ${question.paper?button('return-paper','回到第 '+question.paper+' 套','link-button feedback-topic',`data-index="${question.paper}"`):''}
       </div>`:''}
       ${!grading && question.kind==='不定项'?`<div class="submit-wrap"><span>可选一项或多项</span>${button('submit','确认答案','button',selection.length?'':'disabled')}</div>`:''}
     </article>`;
+    if(direction || !reveal)stage.scrollTop=0;
     if (direction) animate(stage.querySelector('.question'), [
       { transform:`translateX(${direction * 64}px)`, opacity:.55 },{ transform:'translateX(0)',opacity:1 }
     ]);
@@ -265,8 +320,12 @@
   function revealFeedback(feedback) {
     if (!feedback) return;
     animate(feedback,[{transform:'translateY(-5px)',opacity:.35},{transform:'translateY(0)',opacity:1}],145);
+    const stage=feedback.closest('.stage');
     const {top,bottom}=feedback.getBoundingClientRect();
-    if (!result?.correct && (top<0 || bottom>window.innerHeight-90)) feedback.scrollIntoView({block:'nearest',behavior:motion.matches?'instant':'smooth'});
+    const bounds=stage.getBoundingClientRect();
+    if (result && (!result.correct || state.stay) && (top<bounds.top || bottom>Math.min(bounds.bottom,innerHeight))) {
+      feedback.scrollIntoView({block:'nearest',behavior:motion.matches?'instant':'smooth'});
+    }
   }
   function move(index) {
     if (index < 0 || index >= queue.length || index === current) return;
@@ -327,32 +386,21 @@
     const i=currentStep(op);
     const [title,requirement,path,why,check]=op.steps[i];
     const mark=stepStatus(op,i);
-    const recall=window.WORD_RECALL.find(([pattern])=>pattern.test(path))?.[1];
     return `<div class="question-meta">${button('step-map',`第 ${i+1} / ${op.steps.length} 步 <span aria-hidden="true">▦</span>`,'button secondary compact','aria-label="打开步骤目录"')}</div>
       <h2 class="op-title">${esc(title)}</h2>
-      ${recall?recallContent(recall):''}
-      <details class="step-detail" id="tutorial" ${tutorialOpen?'open':''}>
-        <summary>操作路径与原题</summary>
-        <div class="step-body">
-          <p><strong>操作</strong>　${esc(path)}</p>
-          <p><strong>原因</strong>　${esc(why)}</p>
-          <p><strong>检查</strong>　${esc(check)}</p>
-          <p class="operation-prompt">${esc(requirement)}</p>
-        </div>
+      <div class="step-body">
+        <p><strong>操作</strong>　${esc(path)}</p>
+        <p><strong>原因</strong>　${esc(why)}</p>
+        <p><strong>检查</strong>　${esc(check)}</p>
+      </div>
+      <details class="step-detail"><summary>查看原题要求</summary>
+        <p class="operation-prompt">${esc(requirement)}</p>
       </details>
       <div class="step-actions">
         ${button('step-prev','‹ 上一步','button secondary',i===0?'disabled':'')}
         ${button('step-mark',mark==='done'?'已掌握':mark==='review'?'待重练':'标记','link-button')}
         ${button('step-next','下一步 ›','button',i===op.steps.length-1?'disabled':'')}
       </div>`;
-  }
-  function recallContent([question,choices,correct,why]) {
-    return `<section class="recall" aria-label="分步练习"><p>${esc(question)}</p>
-    ${recallChoice!==null?`<p class="feedback ${recallChoice===correct?'correct':'wrong'}" role="status"><strong>${recallChoice===correct?'选对了':'正确做法'}</strong>　${esc(why)}</p>`:''}
-    ${choices.map((choice,i)=>{
-      const grade=recallChoice!==null && i===correct?'correct':recallChoice===i?'wrong':'';
-      return button('recall',`${esc(choice)}${grade?`<span class="result-icon">${grade==='correct'?'✓':'×'}</span>`:''}`,`choice ${grade}`,`data-index="${i}" aria-pressed="${recallChoice===i}"`);
-    }).join('')}</section>`;
   }
   function elapsed(op) {
     const timer=state.timers[op.id];
@@ -410,10 +458,7 @@
   }
   function render() {
     if(level && route==='operations'){
-      window.papers.view({state,save,openDialog,animate,redraw:render,practice:paper=>{
-        Object.assign(state,{paper,position:'ncre-'+paper,subject:'word',kind:'all',year:'all',order:'original',topic:'all',mode:'practice'});
-        save();go('quiz');
-      }});
+      window.papers.view({state,save,openDialog,animate,redraw:render});
     }else if(route==='quiz') {
       main.innerHTML=quizShell();
       renderQuizQuestion();
@@ -433,6 +478,12 @@
   }
   function showSettings() {
     const fields=route==='quiz'?`<div class="filters">
+      ${level&&imported?`<label>题库${select('deck','题库',[['xh','小黑课堂 · 224 题'],['extra','自编练习 · 56 题']],useSource?'xh':'extra')}</label>`:''}
+      ${level&&!imported?'<p class="bank-info">当前为自编练习。小黑课堂题库需在本浏览器首次打开专属链接。</p>':''}
+      <label>练习范围${select('subject','练习范围',useSource?[['all','Word + 公共基础'],['word','Word · 64 题'],['basic','公共基础 · 160 题']]:[['word','Word'],['basic',level?'二级公共基础':'计算机基础'],['all','混合练习']],state.subject)}</label>
+      ${useSource?`<label>原卷套号${select('setNo','原卷套号',[['all','全部套题（去重）'],...Array.from({length:40},(_,i)=>[String(i+1),'第 '+(i+1)+' 套'+(i>15?'（同第 '+(i%16+1)+' 套）':'')])],state.setNo)}</label>`:''}
+      ${level?'':`<label>年份${select('year','年份',[['all','全部年份'],...years.map(y=>[y,y+' 年'])],state.year)}</label>`}
+      <label>顺序${select('order','练习顺序',[['original','顺序练习'],['random','随机练习'],['wrong','错题练习'],['stars','我的收藏']],state.order)}</label>
       ${level?'':`<label>题型${select('kind','题型',[['all','全部题型'],...optionsFor(['单选','不定项','判断'])],state.kind)}</label>`}
       <label>知识点${select('topic','知识点',[['all','全部知识点'],...optionsFor(Object.keys(topics))],state.topic)}</label>
     </div><label class="auto"><input type="checkbox" name="advance" ${state.stay?'':'checked'}>答对自动下一题</label>`:'';
@@ -471,8 +522,8 @@
     save();go('quiz');
   }
   function startReview() {
-    if(state.order!=='wrong')state.beforeReview=Object.fromEntries(['subject','year','kind','topic','order','mode','position'].map(k=>[k,state[k]]));
-    Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'wrong',mode:'practice',position:''});
+    if(state.order!=='wrong')state.beforeReview=Object.fromEntries(['subject','year','setNo','kind','topic','order','mode','position'].map(k=>[k,state[k]]));
+    Object.assign(state,{setNo:'all',subject:'all',year:'all',kind:'all',topic:'all',order:'wrong',mode:'practice',position:''});
     save();
     go('quiz');
   }
@@ -481,8 +532,6 @@
     if(index<0 || index>=op.steps.length || index===currentStep(op)) return;
     const direction=Math.sign(index-currentStep(op));
     state.currentStep[op.id]=index;
-    tutorialOpen=false;
-    recallChoice=null;
     save();
     render();
     animate(document.getElementById('operation-content'),[{transform:`translateX(${direction*14}px)`,opacity:.6},{transform:'translateX(0)',opacity:1}]);
@@ -490,10 +539,11 @@
   }
 
   document.addEventListener('click', event=>{
-    if(state.order==='wrong' && event.target.closest('nav [data-page="quiz"]')){event.preventDefault();leaveReview();return}
+    if(state?.order==='wrong' && event.target.closest('nav [data-page="quiz"]')){event.preventDefault();leaveReview();return}
     const target=event.target.closest('[data-action]');
     if (!target) return;
     const {action,value,id}=target.dataset;
+    if(!state && action!=='retry-bank' && action!=='fullscreen')return;
     const index=Number(target.dataset.index);
     if (swallowClick > performance.now() && action==='choice') return;
     switch(action) {
@@ -524,6 +574,8 @@
         } else { selection=[value]; grade(); }
         break;
       case 'submit': grade(); break;
+      case 'retry-bank':opening();break;
+      case 'fullscreen': toggleScreen();break;
       case 'settings': showSettings(); break;
       case 'favorite': {
         if (!queue[current]) return;
@@ -554,10 +606,10 @@
         document.getElementById('note').value=state.notebook;
         break;
       case 'clear-range':
-        Object.assign(state,{subject:'word',year:level?'all':'2025',kind:'all',topic:'all',order:'original',position:''});
+        Object.assign(state,{setNo:'all',subject:useSource?'all':'word',year:level?'all':'2025',kind:'all',topic:'all',order:'original',position:''});
         opening();save();break;
       case 'reset-filter':
-        Object.assign(state,{subject:'all',year:'all',kind:'all',topic:'all',order:'original'});
+        Object.assign(state,{setNo:'all',subject:'all',year:'all',kind:'all',topic:'all',order:'original'});
         opening();
         save();
         break;
@@ -575,8 +627,6 @@
       case 'op-mode':
         if(state.opMode===value)return;
         state.opMode=value;
-        tutorialOpen=false;
-        recallChoice=null;
         save();
         render();
         animate(document.getElementById('operation-content'),[{opacity:.5},{opacity:1}]);
@@ -607,14 +657,6 @@
         else render();
         break;
       }
-      case 'recall': {
-        recallChoice=index;
-        const content=document.getElementById('operation-content');
-        content.innerHTML=stepContent(activeCase());
-        content.querySelector(`[data-action=recall][data-index="${index}"]`)?.focus({preventScroll:true});
-        revealFeedback(content.querySelector('.recall .feedback'));
-        break;
-      }
       case 'timer': {
         const op=activeCase();
         const timer=state.timers[op.id] ||= {accumulated:0,started:0};
@@ -627,7 +669,7 @@
       }
       case 'topic': state.displayTopic=displayTopic=value;save();go('knowledge');break;
       case 'topic-quiz':
-        Object.assign(state,{subject:(displayTopic==='计算机基础'||LEVEL2.topics[displayTopic])?'basic':'word',year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
+        Object.assign(state,{setNo:'all',subject:(displayTopic==='计算机基础'||LEVEL2.topics[displayTopic])?'basic':'word',year:'all',kind:'all',topic:displayTopic,order:'original',position:''});
         save();
         go('quiz');
         break;
@@ -635,6 +677,9 @@
   });
   document.addEventListener('change', event=>{
     const input=event.target;
+    if(input.name==='deck'&&level&&imported){
+      changeBank(true,input.value==='xh');refreshQueue();save();render();showSettings();return;
+    }
     if(input.name==='advance'){state.stay=!input.checked;save();return}
     if(input.name==='subject' && route==='quiz'){
       state.positions[state.subject]=state.position;
@@ -642,23 +687,22 @@
       state.position=state.positions[input.value]||'';
       state.kind=state.topic='all';
       if(['wrong','stars'].includes(state.order)) state.order='original';
-      opening();
-      save();
+      selection=[];result=null;refreshQueue();render();save();
+      if(dialog.open)showSettings();
       return;
     }
-    if (['year','kind','order','topic'].includes(input.name) && route==='quiz') {
+    if (['setNo','year','kind','order','topic'].includes(input.name) && route==='quiz') {
       clearTimeout(advanceTimer);
       if(input.name==='order' && input.value==='wrong'){startReview();return}
       state[input.name]=input.value;
+      if(input.name==='setNo')state.topic='all';
       if(input.name==='topic' && input.value!=='all'){
         state.subject=(input.value==='计算机基础'||LEVEL2.topics[input.value])?'basic':'word';
-        main.querySelector('[name=subject]').value=state.subject;
         if(state.subject==='basic') state.kind='all';
       }
       if(input.name==='kind' && ['判断','不定项'].includes(input.value) && state.subject==='basic'){
         state.subject='word';
         state.topic='all';
-        main.querySelector('[name=subject]').value=state.subject;
       }
       shuffleOrder=[];
       selection=[];
@@ -671,8 +715,6 @@
       dialog.querySelector(`select[name="${input.name}"]`)?.focus({preventScroll:true});
     } else if(input.name==='case' && route==='operations'){
       state.caseId=input.value;
-      tutorialOpen=false;
-      recallChoice=null;
       save();
       render();
     } else if(input.name==='check' && route==='operations'){
@@ -686,12 +728,6 @@
   document.addEventListener('input',event=>{
     if(event.target.id==='note'){state.notebook=event.target.value;save();}
   });
-  document.addEventListener('toggle',event=>{
-    if(event.target.id==='tutorial'){
-      tutorialOpen=event.target.open;
-      if(tutorialOpen)animate(event.target.querySelector('.step-body'),[{opacity:.35,transform:'translateY(-4px)'},{opacity:1,transform:'translateY(0)'}]);
-    }
-  },true);
   main.addEventListener('pointerdown',event=>{
     const card=event.target.closest('.question');
     if(!card || event.pointerType==='mouse' || !event.isPrimary || dialog.open ||
@@ -725,13 +761,6 @@
   }
   main.addEventListener('pointerup',event=>finishSwipe(event,false));
   main.addEventListener('pointercancel',event=>finishSwipe(event,true));
-  let previousY=0;
-  window.addEventListener('scroll',()=>{
-    const y=window.scrollY;
-    if(y<50||y<previousY-4||y+innerHeight>=document.documentElement.scrollHeight-18)document.body.classList.remove('reading');
-    else if(y>previousY+4)document.body.classList.add('reading');
-    previousY=y;
-  },{passive:true});
   document.addEventListener('keydown',event=>{
     if(dialog.open||event.altKey||event.metaKey||event.ctrlKey||event.target.closest('select,input,textarea'))return;
     const d=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
