@@ -16,7 +16,7 @@
   async function readBank(path){
     const token=access;
     const key=await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']);
-    const res=await fetch(path+'?v=1',{referrerPolicy:'no-referrer'});
+    const res=await fetch(path+(path==='questions.bin'?'?v=2':'?v=1'),{referrerPolicy:'no-referrer'});
     if(!res.ok)throw new Error();
     const bytes=new Uint8Array(await res.arrayBuffer());
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},key,bytes.slice(12));
@@ -28,7 +28,7 @@
   function questions(){
     if(!access)return null;
     if(!ready)ready=readBank('questions.bin').then(bank=>{
-      if(bank.length!==224||bank.some(q=>!q.answer.length||!q.explanation||!q.options[q.answer[0]]))throw new Error();
+      if(bank.length!==234||bank.some(q=>!q.answer.length||!q.explanation||(!q.options[q.answer[0]]&&!q.pictures?.[q.answer[0]])))throw new Error();
       return bank;
     }).catch(err=>{ready=null;throw err});
     return ready;
@@ -61,7 +61,7 @@
     }
     root.innerHTML=`<section class="paper practice-page operations-detail level-paper">
       <div class="paper-line"><button class="catalog" id="catalog" type="button"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></svg>套题目录</button>
-      <span>${full?'小黑课堂原题':'Word 专项'} · 共 ${cases.length} 套</span></div>
+      <button class="link-button past-button" type="button" data-action="sources">历年考题</button><span>共 ${cases.length} 套</span></div>
       <article class="paper-body">
       <div class="question-meta"><span class="badge">第 ${study.id} 套</span>${study.topic}${full?.alias?' · 同第 '+full.alias+' 套':''}</div>
       <h1>${study.title}</h1>
@@ -72,7 +72,7 @@
       ${full?`<div class="task-heading"><h2>操作要求</h2><span id="checked-count">${progress(full)} / ${full.steps.length}</span></div>
         <div class="progress" style="--progress:${progress(full)/full.steps.length}"><span></span></div>
         <div class="tasks">${full.steps.map((step,i)=>`<label><input type="checkbox" value="${i}" ${state.checklists[id]?.[i]?'checked':''}><div>${blocks(step)}</div></label>`).join('')}</div>`
-        :`<p class="drill">${study.stem}</p><div class="step-body"><b>${study.rest[0]}</b><p>${study.rest[4]}</p></div>`}
+        :`<div class="step-body">${loading||error?'':'<p>首次使用请用手机浏览器打开专属链接，查看完整题目。</p>'}</div>`}
       </article>
       <div class="foot"><button type="button" class="button secondary" id="back-paper" ${idx===0?'disabled':''}>上一套</button>
       <button type="button" class="button" id="forward-paper">${idx===cases.length-1?'套题目录':'下一套'}</button></div></section>`;
@@ -97,5 +97,22 @@
     });
     animate(root.querySelector('.paper-body'),[{opacity:.4,transform:'translateY(10px)'},{opacity:1,transform:'none'}],220);
   }
-  window.papers={view,acceptLink,questions};
+  async function download(id,title) {
+    if(!access)throw Error('请先用此浏览器打开一次专属链接');
+    const path=id+'.bin';
+    const paths=/-(3|5|7)$/.test(id)?[0,1,2,3].map(i=>path+'.'+i):[path];
+    const parts=await Promise.all(paths.map(async p=>{
+      const res=await fetch(p,{referrerPolicy:'no-referrer'});
+      if(!res.ok)throw Error('下载失败，请重试');
+      return res.arrayBuffer();
+    }));
+    const bytes=new Uint8Array(await new Blob(parts).arrayBuffer());
+    const key=await crypto.subtle.importKey('raw',from64(access),'AES-GCM',false,['decrypt']);
+    const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},key,bytes.slice(12));
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([data],{type:'application/zip'}));
+    a.download=title+'.zip';document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }
+  window.papers={view,acceptLink,questions,download};
 })();
