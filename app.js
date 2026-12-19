@@ -11,7 +11,8 @@
   const examTopics={...window.WORD_TOPICS,...Object.fromEntries(Object.entries(LEVEL2.topics).map(([k,t])=>[k,[null,...t]]))};
   let finals=false,level=false, questions=contest,operations=provOps;
   const finalData=window.FINALS;
-  const finalTopics=Object.fromEntries(Object.entries(window.WORD_TOPICS).filter(([k])=>k!=='计算机基础'));
+  const finalTopics=contestTopics;
+  const finalQuestions=[...finalData.questions,...contest.filter(q=>q.subject==='basic')];
   const matched=['xh-659','xh-660','xh-661','xh-662','xh-212','xh-210'];
   const external=(url,label)=>`<a class="step-link" href="${url}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
   const examLink='https://ncre.neea.edu.cn/html1/report/2501/90-1.htm';
@@ -65,7 +66,7 @@
     useSource=exam&&!!imported;
     level=exam;
     STORAGE=level?'level2-xh-v1':finals?'word-finals-v1':'word-contest-practice-v1';
-    questions=level?(imported||[]):finals?finalData.questions:contest;
+    questions=level?(imported||[]):finals?finalQuestions:contest;
     years=[...new Set(questions.map(q=>q.year))].sort((a,b)=>b-a);
     topics=level?examTopics:finals?finalTopics:contestTopics;
     let saved={};
@@ -98,7 +99,7 @@
   const bankCount=()=>level?questions.filter(q=>!q.sameAs).length:questions.length;
   function updateStats(){
     const n=level&&!imported?0:Object.keys(state.seen).length, missed=level&&!imported?0:Object.keys(state.wrong).length;
-    document.querySelector('#stat-title').textContent=level?'计算机二级进度':finals?'国赛决赛进度':'省初赛进度';
+    document.querySelector('#stat-title').textContent=level?'计算机二级进度':finals?'国赛备考进度':'省初赛进度';
     document.querySelector('#stat-numbers').textContent=level&&!imported?'首次使用请扫专属二维码':'已答 '+n+' / '+bankCount()+' 题';
     document.querySelector('.stats .progress').style.setProperty('--progress',n/Math.max(1,bankCount()));
     document.querySelector('#misses').textContent=missed||'';
@@ -285,6 +286,7 @@
     return `<h1 class="sr-only">客观题练习</h1>
       <section class="paper practice-page" aria-label="练习题">
         <div class="quiz-header">
+          ${finals&&state.order!=='wrong'?`<div class="final-subject">${segment('final-subject','word','basic',state.subject,['国赛 Word · 58','公共基础 · 120'])}</div>`:''}
           <div class="quiz-top">
             ${segment('mode','memory','practice',state.mode,['背题','刷题'])}
             <span class="spacer"></span>
@@ -343,7 +345,7 @@
       return;
     }
     const source=level&&state.setNo==='matched'?'样题同考法 · '+(question.subject==='word'?'Word 第 '+(matched.indexOf(question.id)+1):'公共基础 第 '+(question.id==='xh-212'?4:5))+' 题':level?('小黑课堂 · '+(question.paperNo===0?'模拟考场':('第'+(state.setNo==='all'?question.paperNo:state.setNo)+'套'))+' · 第'+question.slot+'题')
-      : (finals?'国赛':question.subject?'计算机基础':'Word')+' · '+question.year+' · 第 '+question.number+' 题';
+      : (finals?(question.subject==='basic'?'省赛公共题':'国赛'):question.subject?'计算机基础':'Word')+' · '+question.year+' · 第 '+question.number+' 题';
     const orderLabel={original:'',wrong:'错题',stars:'收藏',random:'随机'}[state.order];
     const memory = state.mode === 'memory';
     const attempt = memory ? null : result;
@@ -450,13 +452,18 @@
           <div id="operation-content">${state.opMode==='steps'?stepContent(op):fullContent(op)}</div>
         </section>`;
   }
+  function finalGuide(op,i){
+    const guide=window.FINAL_GUIDES[op.id][i];
+    return `<section class="final-answer"><strong>参考操作</strong><p>${esc(guide.text)}</p>
+      ${guide.pic?`<button type="button" data-action="guide-image" data-index="${i}" aria-label="放大原题样例"><img alt="原题样例" src="${guide.pic}"></button>`:''}</section>`;
+  }
   function stepContent(op) {
     const i=currentStep(op);
     const [title,requirement,path,why,check]=op.steps[i];
     const mark=stepStatus(op,i);
     return `<div class="question-meta">${button('step-map',`第 ${i+1} / ${op.steps.length} 步 <span aria-hidden="true">▦</span>`,'button secondary compact','aria-label="打开步骤目录"')}</div>
       <h2 class="op-title">${esc(title)}</h2>
-      ${finals?`<p class="operation-prompt final-task">${esc(requirement)}</p><details class="step-detail"><summary>题目背景</summary><p>${esc(op.intro)}</p></details>`:`<div class="step-body">
+      ${finals?`${requirement.length>160?`<details class="long-task"><summary>${esc(requirement.slice(0,58))}…　展开原题</summary><p class="final-task">${esc(requirement)}</p></details>`:`<p class="operation-prompt final-task">${esc(requirement)}</p>`}${finalGuide(op,i)}<details class="step-detail"><summary>题目背景</summary><p>${esc(op.intro)}</p></details>`:`<div class="step-body">
         <p><strong>操作</strong>　${esc(path)}</p>
         <p><strong>原因</strong>　${esc(why)}</p>
         <p><strong>检查</strong>　${esc(check)}</p>
@@ -498,6 +505,7 @@
           <details>
             <summary>${esc(title)}</summary>
             <p>${esc(requirement)}</p>
+            ${finals?finalGuide(op,i):''}
             ${check?`<p><strong>自查</strong>　${esc(check)}</p>`:''}
           </details>
         </div>`).join('')}</div>
@@ -550,7 +558,7 @@
     const fields=route==='quiz'&&(!level||imported)?`<div class="filters">
       ${finals?'':`      <label>练习范围${select('subject','练习范围',useSource?[['all','Word + 公共基础'],['word','Word · 64 题'],['basic','公共基础 · 169 题']]:[['word','Word'],['basic',level?'二级公共基础':'计算机基础'],['all','混合练习']],state.subject)}</label>`}
       ${useSource?`<label>原卷套号${select('setNo','原卷套号',[['all','全部套题（去重）'],['matched','官方样题同考法 · 6 题'],['mock','模拟考场补充 · 10 题'],...Array.from({length:40},(_,i)=>[String(i+1),'第 '+(i+1)+' 套'+(i>15?'（同第 '+(i%16+1)+' 套）':'')])],state.setNo)}</label>`:''}
-      ${level?'':`<label>年份${select('year','年份',[['all','全部年份'],...years.map(y=>[y,y+' 年'])],state.year)}</label>`}
+      ${level?'':`<label>年份${select('year','年份',[['all','全部年份'],...years.filter(y=>!finals||state.subject!=='word'||y>=2023).map(y=>[y,y+' 年'])],state.year)}</label>`}
       <label>顺序${select('order','练习顺序',[['original','顺序练习'],['random','随机练习'],['wrong','错题练习'],['stars','我的收藏']],state.order)}</label>
       ${level||finals?'':`<label>题型${select('kind','题型',[['all','全部题型'],...optionsFor(['单选','不定项','判断'])],state.kind)}</label>`}
       <label>知识点${select('topic','知识点',[['all','全部知识点'],...optionsFor(Object.keys(topics))],state.topic)}</label>
@@ -615,6 +623,13 @@
     const index=Number(target.dataset.index);
     if (swallowClick > performance.now() && action==='choice') return;
     switch(action) {
+      case 'final-subject':
+        if(!finals||state.subject===value)return;
+        clearTimeout(advanceTimer);
+        state.positions[state.subject]=state.position;
+        Object.assign(state,{subject:value,year:'all',kind:'all',topic:'all',position:state.positions[value]||''});
+        if(['wrong','stars'].includes(state.order))state.order='original';
+        selection=[];result=null;refreshQueue();save();render();break;
       case 'mode':
         if(state.mode===value) return;
         clearTimeout(advanceTimer);
@@ -654,6 +669,10 @@
         break;
       }
       case 'diagram':openDialog('原题配图','<img style="width:100%" src="'+esc(queue[current].figure)+'" alt="题目配图">');break;
+      case 'guide-image':{
+        const op=activeCase(),guide=window.FINAL_GUIDES[op.id][index];
+        openDialog(op.steps[index][0],`<div class="guide-zoom"><img alt="原题样例" src="${guide.pic}"></div>`);break;
+      }
       case 'final-pack':{
         const op=activeCase();target.disabled=true;target.textContent='正在准备…';
         window.papers.download(op.id,op.year+'国赛-'+op.title).catch(e=>say(e.message.includes('专属')?e.message:'请重新打开专属链接后重试')).finally(()=>{target.disabled=false;target.textContent='下载试题、素材与答案'});
@@ -694,7 +713,7 @@
         Object.assign(state,{setNo:'all',subject:useSource?'all':'word',year:level||finals?'all':'2025',kind:'all',topic:'all',order:'original',position:''});
         opening();save();break;
       case 'reset-filter':
-        Object.assign(state,{setNo:'all',subject:'all',year:'all',kind:'all',topic:'all',order:'original'});
+        Object.assign(state,{setNo:'all',subject:finals?(state.subject==='basic'?'basic':'word'):'all',year:'all',kind:'all',topic:'all',order:'original'});
         opening();
         save();
         break;
@@ -780,6 +799,7 @@
       state[input.name]=input.value;
       if(input.name==='setNo'){state.topic='all';if(input.value==='mock')state.subject='basic';if(input.value==='matched')state.subject='all'}
       if(input.name==='topic' && input.value!=='all'){
+        if(finals)state.year='all';
         state.subject=(input.value==='计算机基础'||LEVEL2.topics[input.value])?'basic':'word';
         if(state.subject==='basic') state.kind='all';
       }
@@ -793,6 +813,7 @@
       refreshQueue(false);
       save();
       renderQuizQuestion(0);
+      if(finals)render();
       if(!dialog.open){render();animate(main.querySelector('.paper'),[{opacity:.45,transform:'translateY(8px)'},{opacity:1,transform:'none'}],230);return}
       showSettings();
       dialog.querySelector(`select[name="${input.name}"]`)?.focus({preventScroll:true});
