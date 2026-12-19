@@ -217,6 +217,11 @@
       }
     }
     if(!state||changed||linked||loadedNow)changeBank(exam,national);
+    if(hash==='final-basic'){
+      if(state.subject!=='basic')state.positions[state.subject]=state.position;
+      Object.assign(state,{subject:'basic',year:'all',kind:'all',topic:'all',order:'original',position:state.subject==='basic'?state.position:state.positions.basic||''});
+      history.replaceState(null,'',location.pathname+location.search+'#final-quiz');
+    }
     route=hash.endsWith('operations')||hash==='level2'?'operations':hash.endsWith('knowledge')?'knowledge':'quiz';
     document.body.classList.toggle('level2',level);
     document.body.classList.toggle('finals',finals);
@@ -634,7 +639,7 @@
         if(state.mode===value) return;
         clearTimeout(advanceTimer);
         state.mode=value;
-        main.querySelector('.segment').style.setProperty('--selected',value==='practice'?1:0);
+        main.querySelector('.quiz-top .segment').style.setProperty('--selected',value==='practice'?1:0);
         main.querySelectorAll('[data-action=mode]').forEach(b=>b.setAttribute('aria-pressed',String(b===target)));
         save();
         renderQuizQuestion(0,value==='memory');
